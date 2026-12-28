@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>running</title>
+<!-- Self-test: chromium --headless --allow-file-access-from-files --virtual-time-budget=5000 --dump-dom test.html -->
+<style>body { margin: 0 }</style>
+<iframe src="index.html" style="display:block;width:100%;height:100dvh;border:0"></iframe><pre id="log" hidden></pre>
+<script>
+document.querySelector('iframe').onload = async e => {
+  const w = e.target.contentWindow, d = w.document, $ = s => d.querySelector(s), $$ = s => [...d.querySelectorAll(s)];
+  const log = []; let bad = 0;
+  const ok = (name, c) => { if (!c) bad++; log.push(`${c ? 'ok    ' : 'FAIL  '} ${name}`) };
+  const key = (el, k) => el.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  try {
+    const tabs = $$('.tab-list button'); tabs[1].click();
+    ok('tabs: panel switches', tabs[1].ariaSelected === 'true' && $$('[role=tabpanel]').filter(p => !p.hidden).length === 1);
+
+    const col = i => $$('.table tbody tr').map(r => r.cells[i].textContent);
+    ok('table: page size', col(0).length === 4);
+    $$('.table th button')[3].click(); ok('table: numeric sort', col(3)[0].startsWith('€96') && col(3)[3].startsWith('€1,240'));
+    $$('.table th button')[3].click(); ok('table: descending', col(3)[0].startsWith('€4,100'));
+    const s = $('#data input[type=search]'); s.value = 'BIKE'; s.dispatchEvent(new w.Event('input')); ok('table: search', col(0).join() === 'Corner Bike Shop');
+    s.value = 'zzz'; s.dispatchEvent(new w.Event('input')); ok('table: no results', col(0).length === 0);
+
+    const make = html => { const x = d.createElement('div'); x.innerHTML = html; d.body.append(x); w.Soxik.init(x); return x.firstElementChild };
+    const cal = make('<div class="calendar" data-sx="calendar" data-value="2027-01-31"></div>');
+    ok('calendar: January 2027', cal.querySelectorAll('td button').length === 31 && cal.querySelectorAll('tbody tr:first-child td').length === 7);
+    cal.querySelectorAll('.widget-title button')[1].click();
+    ok('calendar: Jan 31 + 1 month = Feb 28', cal.querySelectorAll('td button').length === 28 && cal.querySelector('td [tabindex="0"]').textContent === '28');
+    key(cal.querySelector('td [tabindex="0"]'), 'ArrowRight');
+    ok('calendar: arrow key crosses months', cal.querySelector('h4').textContent.includes('March'));
+    cal.querySelector('td [tabindex="0"]').click(); ok('calendar: selection', cal.dataset.value === '2027-03-01');
+
+    const cols = $$('.kanban-list'), card = cols[0].children[0];
+    card.querySelectorAll('.kanban-move button')[1].click();
+    ok('kanban: moved and counted', card.parentNode === cols[1] && $$('.kanban .badge').map(b => b.textContent).join() === '1,2,1');
+
+    const todo = make('<div data-sx="todo"><progress></progress><form><input></form><ul><li data-done>a</li></ul></div>');
+    todo.querySelector('input').value = '<b>x</b>'; todo.querySelector('form').requestSubmit();
+    ok('todo: text stays text', todo.querySelectorAll('li').length === 2 && !todo.querySelector('b') && todo.querySelector('progress').max === 2);
+
+    const wiz = $('.wizard'), sets = [...wiz.querySelectorAll('fieldset')], next = wiz.querySelectorAll('.card-foot button')[1];
+    next.click(); ok('wizard: required field blocks', !sets[0].hidden);
+    $('#w-name').value = 'A'; wiz.requestSubmit(); ok('wizard: Enter advances instead of submitting', !sets[1].hidden && sets[0].hidden);
+    $('#w-tag').value = '2027-01-01'; next.click();
+    let sent = 0; wiz.addEventListener('submit', () => sent++); wiz.requestSubmit(); ok('wizard: last step is validated', sent === 0);
+    sets[2].querySelector('input').checked = true; wiz.requestSubmit(); ok('wizard: submits at the end', sent === 1);
+
+    const left = (el, s) => { const r = d.createRange(); r.selectNodeContents(el.querySelector(s)); return r.getBoundingClientRect().left - el.getBoundingClientRect().left };
+    const same = (els, s) => new Set(els.map(e => left(e, s).toFixed(1))).size === 1;
+    ok('align: filled and outlined cards share one text edge', same($$('#cards .card'), 'h4'));
+    ok('align: filled and outlined alerts share one text edge', same($$('#feedback .alert'), 'p'));
+    ok('align: outlined alerts and cards show a border', $$('.alert-line-primary, .card-line').every(e => w.getComputedStyle(e).borderTopColor !== 'rgba(0, 0, 0, 0)'));
+    ok('align: fields are equally tall', new Set(['#f-name', '#f-class', '#f-date', '#f-people'].map(s => Math.round($(s).getBoundingClientRect().height))).size === 1);
+
+    const edge = s => $(s).getBoundingClientRect(), side = edge('.page > .sidebar');
+    ok('align: sidebar and content are 1 : 2.815', !side.width || Math.abs(edge('#content').width / side.width - 2.815445) < .02);
+    ok('align: first nav link meets the content column', !side.width || Math.abs(edge('.navbar-menu a').left - edge('#content').left) < 1);
+
+    ok('tags: initial values', $$('.tags .chip').length === 2);
+    const tag = $('#f-topics'); tag.value = 'Clay'; key(tag, 'Enter'); ok('tags: form data', new w.FormData(tag.form).getAll('topics').join() === 'Wood,Paint,Clay');
+
+    const pal = $('#search'); d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true })); ok('palette: Ctrl K opens', pal.open);
+    pal.querySelector('input').value = 'card'; pal.querySelector('input').dispatchEvent(new w.Event('input'));
+    ok('palette: filters', pal.querySelectorAll('.menu-items > a:not([hidden])').length === 1); pal.close();
+
+    $$('[data-step]')[1].click(); ok('stepper', $('#f-people').value === '3');
+    $('[command=show-modal][commandfor=modal]').click(); await new Promise(r => setTimeout(r, 50)); ok('modal opens', $('#modal').open); $('#modal').close();
+    ok('toast', $$('.toast').length > 0);
+    const t = make('<div class="timer" data-sx="timer" data-seconds="1"></div>'); let done = 0; t.addEventListener('soxik:done', () => done++);
+    t.querySelector('.btn').click(); await new Promise(r => setTimeout(r, 1500)); ok('timer: runs out, fires once', done === 1 && t.firstChild.textContent === '00:00');
+  } catch (err) { bad++; log.push('FAIL   ' + err.stack) }
+  const out = document.getElementById('log'); out.textContent = log.join('\n'); out.hidden = !bad; // only visible on failure
+  document.title = bad ? `${bad} FAILED` : 'all ok';
+};
+</script></html>
